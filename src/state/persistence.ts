@@ -1,4 +1,4 @@
-import type { CalculationQuality, Shot, ShotInputMode } from '../ballistics/types'
+import type { CalculationQuality, GraphView, Shot, ShotInputMode } from '../ballistics/types'
 import { editableShotSchema } from '../validation/shotSchema'
 import type { ImperialRangeUnit, UnitSystem } from '../units/conversions'
 
@@ -7,6 +7,46 @@ const UNITS_STORAGE_KEY = 'trajectory-lab:units:v1'
 const RANGE_UNITS_STORAGE_KEY = 'trajectory-lab:range-units:v1'
 const CALCULATION_QUALITY_STORAGE_KEY = 'trajectory-lab:calculation-quality:v1'
 const SHOT_INPUT_MODE_STORAGE_KEY = 'trajectory-lab:shot-input-mode:v1'
+const GRAPH_VIEWS_STORAGE_KEY = 'trajectory-lab:graph-views:v1'
+
+const DEFAULT_GRAPH_ORDER: GraphView[] = ['pathInches', 'windageInches', 'velocityFps', 'energyFtLb', 'bullseye']
+const DEFAULT_VISIBLE_VIEWS: GraphView[] = ['pathInches', 'windageInches', 'bullseye']
+
+interface GraphViewPreferences {
+  order: GraphView[]
+  visible: GraphView[]
+}
+
+function isGraphView(value: unknown): value is GraphView {
+  return DEFAULT_GRAPH_ORDER.some((view) => view === value)
+}
+
+export function loadGraphViewPreferences(): GraphViewPreferences {
+  try {
+    const raw = localStorage.getItem(GRAPH_VIEWS_STORAGE_KEY)
+    if (raw) {
+      const saved: unknown = JSON.parse(raw)
+      if (saved && typeof saved === 'object') {
+        const savedOrder = 'order' in saved && Array.isArray(saved.order) ? saved.order.filter(isGraphView) : []
+        const savedVisible = 'visible' in saved && Array.isArray(saved.visible) ? saved.visible : []
+        const order = [...new Set([...savedOrder, ...DEFAULT_GRAPH_ORDER])]
+        const visible = order.filter((view) => savedVisible.includes(view))
+        return { order, visible: visible.length ? visible : DEFAULT_VISIBLE_VIEWS }
+      }
+    }
+  } catch {
+    // Use the default layout if storage is unavailable or the saved data is invalid.
+  }
+  return { order: DEFAULT_GRAPH_ORDER, visible: DEFAULT_VISIBLE_VIEWS }
+}
+
+export function saveGraphViewPreferences(preferences: GraphViewPreferences) {
+  try {
+    localStorage.setItem(GRAPH_VIEWS_STORAGE_KEY, JSON.stringify(preferences))
+  } catch {
+    // The layout can still change for the current page when storage is unavailable.
+  }
+}
 
 export function loadShots(): Shot[] | null {
   try {

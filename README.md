@@ -19,7 +19,8 @@ The project was loosely inspired by the [Winchester Ballistics Calculator](https
 * Switch between US customary and metric units without changing the underlying simulation.
 * Use yards or feet for the imperial range axis.
 * Pan, zoom, resize, reorder, and selectively display graphs.
-* Lock graph zoom while scrolling the page.
+* Scroll the page normally over graphs. Hold Shift to pan, Ctrl or Command to zoom, or Shift with either zoom key to do both.
+* Read the pointer’s x and y coordinates with the optional Cursor guides. Open Help for graph shortcuts and layout controls.
 * Save configurations locally in the browser.
 * Import and export complete trajectory sets as JSON.
 * Export selected active trajectory results as CSV, JSON, or a PDF report.

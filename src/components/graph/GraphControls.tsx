@@ -9,6 +9,7 @@ import {
   type UnitSystem,
 } from '../../units/conversions'
 import { Icon } from '../Icon'
+import { GraphHelp } from './GraphHelp'
 
 interface RangePreset {
   label: string
@@ -51,7 +52,7 @@ interface GraphControlsProps {
   units: UnitSystem
   rangeUnit: ImperialRangeUnit
   sidebarOpen: boolean
-  zoomLocked: boolean
+  showCursorGuides: boolean
   calculationQuality: CalculationQuality
   onViewsChange: (views: GraphView[]) => void
   onViewOrderChange: (views: GraphView[]) => void
@@ -59,14 +60,14 @@ interface GraphControlsProps {
   onRangeChange: (range: { minX: number; maxX: number }) => void
   onReset: () => void
   onToggleSidebar: () => void
-  onToggleZoomLock: () => void
+  onToggleCursorGuides: () => void
   onUnitsChange: (units: UnitSystem) => void
   onRangeUnitChange: (unit: ImperialRangeUnit) => void
   onCalculationQualityChange: (quality: CalculationQuality) => void
   onExportResults: () => void
 }
 
-export function GraphControls({ views, viewOrder, range, units, rangeUnit, sidebarOpen, zoomLocked, calculationQuality, onViewsChange, onViewOrderChange, onGraphLayoutChange, onRangeChange, onReset, onToggleSidebar, onToggleZoomLock, onUnitsChange, onRangeUnitChange, onCalculationQualityChange, onExportResults }: GraphControlsProps) {
+export function GraphControls({ views, viewOrder, range, units, rangeUnit, sidebarOpen, showCursorGuides, calculationQuality, onViewsChange, onViewOrderChange, onGraphLayoutChange, onRangeChange, onReset, onToggleSidebar, onToggleCursorGuides, onUnitsChange, onRangeUnitChange, onCalculationQualityChange, onExportResults }: GraphControlsProps) {
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const [draggedView, setDraggedView] = useState<GraphView | null>(null)
   const rangePresets = units === 'metric'
@@ -213,13 +214,14 @@ export function GraphControls({ views, viewOrder, range, units, rangeUnit, sideb
         </label>
         <button
           type="button"
-          className={`control-button ${zoomLocked ? 'is-active' : ''}`}
-          aria-pressed={zoomLocked}
-          onClick={onToggleZoomLock}
+          className={`control-button ${showCursorGuides ? 'is-active' : ''}`}
+          aria-pressed={showCursorGuides}
+          onClick={onToggleCursorGuides}
         >
-          <Icon name="lock" size={15} />
-          {zoomLocked ? 'Unlock zoom' : 'Lock zoom'}
+          <Icon name="crosshair" size={15} />
+          Cursor guides
         </button>
+        <GraphHelp />
         <button type="button" className="control-button" onClick={onReset}><Icon name="reset" size={16} />Reset</button>
         <button type="button" className="control-button" onClick={onExportResults} aria-label="Export results" title="Export results as CSV, JSON, or PDF"><Icon name="download" size={16} />Export results</button>
         <button type="button" className="control-button" onClick={onToggleSidebar}><Icon name="collapse" size={16} />{sidebarOpen ? 'Hide editor' : 'Show editor'}</button>

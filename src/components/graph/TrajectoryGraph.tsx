@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import type { GraphBounds, GraphMetric, Shot, ShotTrajectory } from '../../ballistics/types'
@@ -14,6 +14,7 @@ import {
   type UnitSystem,
 } from '../../units/conversions'
 import { formatAxisTicks } from '../../units/formatting'
+import { createGraphWheelGesture, type GraphRange, type GraphWheelInput } from './navigation'
 
 const METRIC_LABELS: Record<GraphMetric, { axis: string; quantity: Quantity }> = {
   pathInches: { axis: 'PATH', quantity: 'path' },
@@ -21,6 +22,7 @@ const METRIC_LABELS: Record<GraphMetric, { axis: string; quantity: Quantity }> =
   windageInches: { axis: 'WIND DRIFT', quantity: 'path' },
   energyFtLb: { axis: 'ENERGY', quantity: 'energy' },
 }
+const cursorNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 })
 
 interface TrajectoryGraphProps {
   shots: Shot[]
@@ -30,12 +32,13 @@ interface TrajectoryGraphProps {
   units: UnitSystem
   rangeUnit: ImperialRangeUnit
   inspectionRange: number
-  zoomLocked: boolean
+  showCursorGuides: boolean
   onInspectRange: (range: number, metric: GraphMetric) => void
   onViewChange: (min: number, max: number) => void
+  onWheelNavigate: (input: GraphWheelInput, metric: GraphMetric) => void
 }
 
-function makeData(shots: Shot[], trajectories: ShotTrajectory[], metric: GraphMetric, bounds: GraphBounds, units: UnitSystem, rangeUnit: ImperialRangeUnit): uPlot.AlignedData {
+function makeData(shots: Shot[], trajectories: ShotTrajectory[], metric: GraphMetric, bounds: GraphRange, units: UnitSystem, rangeUnit: ImperialRangeUnit): uPlot.AlignedData {
   const width = Math.max(0.1, bounds.maxX - bounds.minX)
   const sampleCount = 500
   const internalRanges = Array.from({ length: sampleCount + 1 }, (_, index) => bounds.minX + (index / sampleCount) * width)
@@ -54,32 +57,36 @@ function makeData(shots: Shot[], trajectories: ShotTrajectory[], metric: GraphMe
   return [ranges, ...series] as uPlot.AlignedData
 }
 
-function wheelZoomPlugin(onViewChange: (min: number, max: number) => void, zoomLocked: boolean): uPlot.Plugin {
+function wheelNavigationPlugin(onNavigate: (input: GraphWheelInput) => void, minZoomWidth: number): uPlot.Plugin {
   return {
     hooks: {
       ready: [
         (plot) => {
+          const getGestureMode = createGraphWheelGesture()
           const handler = (event: WheelEvent) => {
-            if (zoomLocked) return
+            const { deltaMode, deltaX, deltaY } = event
+            if (!deltaX && !deltaY) return
+
+            const mode = getGestureMode(event)
+            if (mode === 'page' || !event.cancelable) return
             event.preventDefault()
-            const scale = plot.scales.x
-            if (scale.min === undefined || scale.max === undefined) return
-            const width = scale.max - scale.min
+            if (mode === 'discard') return
 
-            if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-              const shift = (event.deltaX || event.deltaY) * width * 0.00075
-              const min = Math.max(0, scale.min + shift)
-              onViewChange(min, min + width)
-              return
-            }
-
-            const cursorPosition = event.clientX - plot.over.getBoundingClientRect().left
-            const cursorValue = plot.posToVal(cursorPosition, 'x')
-            const factor = event.deltaY > 0 ? 1.07 : 0.93
-            const nextWidth = Math.max(0.25, width * factor)
-            const ratio = (cursorValue - scale.min) / width
-            const min = Math.max(0, cursorValue - nextWidth * ratio)
-            onViewChange(min, min + nextWidth)
+            const pan = mode === 'pan' || mode === 'pan-and-zoom'
+            const zoom = mode === 'zoom' || mode === 'pan-and-zoom'
+            const panDelta = pan ? deltaX || deltaY : 0
+            // Some browsers deliver Shift + vertical wheel input as a horizontal delta.
+            const zoomDelta = zoom ? deltaY || (pan ? deltaX : 0) : 0
+            if (!panDelta && !zoomDelta) return
+            const rect = plot.rect
+            const pixelsPerUnit = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+              : deltaMode === WheelEvent.DOM_DELTA_PAGE ? rect.width : 1
+            onNavigate({
+              panPixels: panDelta * pixelsPerUnit,
+              zoomPixels: zoomDelta * pixelsPerUnit,
+              anchor: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+              minZoomWidth,
+            })
           }
           plot.over.addEventListener('wheel', handler, { passive: false })
         },
@@ -88,35 +95,52 @@ function wheelZoomPlugin(onViewChange: (min: number, max: number) => void, zoomL
   }
 }
 
-export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, rangeUnit, inspectionRange, zoomLocked, onInspectRange, onViewChange }: TrajectoryGraphProps) {
+export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, rangeUnit, inspectionRange, showCursorGuides, onInspectRange, onViewChange, onWheelNavigate }: TrajectoryGraphProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const plotRef = useRef<uPlot | null>(null)
-  const inspectionLineRef = useRef<HTMLDivElement | null>(null)
+  const pointerRef = useRef<Pick<PointerEvent, 'clientX' | 'clientY'> | null>(null)
+  const xLabelRef = useRef<HTMLSpanElement>(null)
   const visibleShots = useMemo(() => shots.filter((shot) => shot.visible), [shots])
-  const data = useMemo(() => makeData(shots, trajectories, metric, bounds, units, rangeUnit), [shots, trajectories, metric, bounds, units, rangeUnit])
+  const { minX, maxX, autoY, minY, maxY } = bounds
+  const data = useMemo(() => makeData(shots, trajectories, metric, { minX, maxX }, units, rangeUnit), [shots, trajectories, metric, minX, maxX, units, rangeUnit])
 
-  useEffect(() => {
+  const xUnit = axisRangeLabel(units, rangeUnit)
+  const xValue = Math.min(maxX, Math.max(minX, inspectionRange))
+  const xLabelText = `x = ${cursorNumber.format(toAxisRange(xValue, units, rangeUnit, false))} ${xUnit}`
+  const displayMinX = toAxisRange(minX, units, rangeUnit, false)
+  const displayMaxX = toAxisRange(maxX, units, rangeUnit, false)
+  const readPlotView = useEffectEvent(() => ({ data, displayMinX, displayMaxX }))
+  const inspectRange = useEffectEvent((range: number) => onInspectRange(range, metric))
+  const navigateWheel = useEffectEvent((input: GraphWheelInput) => onWheelNavigate(input, metric))
+  const navigateSelection = useEffectEvent((min: number, max: number) => onViewChange(min, max))
+  const syncXLabel = useEffectEvent(() => {
+    if (xLabelRef.current) xLabelRef.current.textContent = xLabelText
+  })
+  useLayoutEffect(() => { syncXLabel() }, [xLabelText])
+
+  useLayoutEffect(() => {
     const host = hostRef.current
     if (!host) return
 
     const metricInfo = METRIC_LABELS[metric]
-    const displayMinX = toAxisRange(bounds.minX, units, rangeUnit, false)
-    const displayMaxX = toAxisRange(bounds.maxX, units, rangeUnit, false)
-    const handleDisplayViewChange = (min: number, max: number) => {
-      onViewChange(fromAxisRange(min, units, rangeUnit), fromAxisRange(max, units, rangeUnit))
-    }
+    const yUnit = unitLabel(metricInfo.quantity, units)
+    const initialView = readPlotView()
+    const toInternalRange = (value: number) => fromAxisRange(value, units, rangeUnit)
+    let syncYGuide: (() => void) | undefined
     const options: uPlot.Options = {
       width: Math.max(320, host.clientWidth),
       height: Math.max(140, host.clientHeight || 500),
       padding: [18, 20, 4, 4],
       legend: { show: false },
       cursor: {
-        drag: { x: !zoomLocked, y: false, setScale: !zoomLocked },
+        x: false,
+        y: false,
+        drag: { x: true, y: false, setScale: false },
         points: { size: 7, width: 2 },
       },
       scales: {
-        x: { time: false, min: displayMinX, max: displayMaxX },
-        y: bounds.autoY
+        x: { time: false, min: initialView.displayMinX, max: initialView.displayMaxX },
+        y: autoY
           ? {
               auto: true,
               range: metric === 'windageInches'
@@ -126,7 +150,7 @@ export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, ra
                   }
                 : undefined,
             }
-          : { auto: false, min: bounds.minY, max: bounds.maxY },
+          : { auto: false, min: minY, max: maxY },
       },
       axes: [
         {
@@ -134,7 +158,7 @@ export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, ra
           grid: { show: true, stroke: '#303030', width: 1 },
           ticks: { show: false },
           size: 48,
-          label: `RANGE · ${axisRangeLabel(units, rangeUnit) === 'yd' ? 'YARDS' : axisRangeLabel(units, rangeUnit) === 'ft' ? 'FEET' : 'METERS'}`,
+          label: `RANGE · ${xUnit === 'yd' ? 'YARDS' : xUnit === 'ft' ? 'FEET' : 'METERS'}`,
           labelSize: 24,
           labelFont: '600 10px Inter, sans-serif',
           font: '11px Inter, sans-serif',
@@ -144,7 +168,7 @@ export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, ra
           grid: { show: true, stroke: '#303030', width: 1 },
           ticks: { show: false },
           size: 62,
-          label: `${metricInfo.axis} · ${unitLabel(metricInfo.quantity, units).toUpperCase()}`,
+          label: `${metricInfo.axis} · ${yUnit.toUpperCase()}`,
           labelSize: 22,
           labelFont: '600 10px Inter, sans-serif',
           font: '11px Inter, sans-serif',
@@ -164,27 +188,63 @@ export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, ra
       hooks: {
         ready: [
           (plot) => {
-            const line = document.createElement('div')
-            line.className = 'graph-inspection-line'
-            plot.over.append(line)
-            inspectionLineRef.current = line
+            const xGuide = document.createElement('div')
+            xGuide.className = 'graph-cursor-x'
+            xGuide.setAttribute('aria-hidden', 'true')
+            const xLabel = document.createElement('span')
+            xLabel.className = 'graph-cursor-value'
+            xGuide.append(xLabel)
+            xLabelRef.current = xLabel
+            syncXLabel()
+
+            const yGuide = document.createElement('div')
+            yGuide.className = 'graph-cursor-y'
+            yGuide.hidden = true
+            yGuide.setAttribute('aria-hidden', 'true')
+            const yLabel = document.createElement('span')
+            yLabel.className = 'graph-cursor-value'
+            yGuide.append(yLabel)
 
             const lineLabel = document.createElement('div')
             lineLabel.className = 'graph-line-label'
-            plot.over.append(lineLabel)
+            plot.over.append(xGuide, yGuide, lineLabel)
+
+            const showYAt = (position: number) => {
+              const value = plot.posToVal(position, 'y')
+              yGuide.hidden = !Number.isFinite(value)
+              if (yGuide.hidden) return
+              yGuide.style.setProperty('--cursor-y', `${position}px`)
+              yLabel.textContent = `y = ${cursorNumber.format(value)} ${yUnit}`
+            }
+
+            syncYGuide = () => {
+              lineLabel.style.display = 'none'
+              const pointer = pointerRef.current
+              const rect = plot.rect
+              if (pointer && pointer.clientX >= rect.left && pointer.clientX <= rect.right &&
+                  pointer.clientY >= rect.top && pointer.clientY <= rect.bottom) {
+                showYAt(pointer.clientY - rect.top)
+              } else {
+                yGuide.hidden = true
+              }
+            }
+            syncYGuide()
 
             plot.over.addEventListener('pointermove', (event) => {
-              const rect = plot.over.getBoundingClientRect()
+              const rect = plot.rect
               const localX = Math.min(rect.width, Math.max(0, event.clientX - rect.left))
               const localY = Math.min(rect.height, Math.max(0, event.clientY - rect.top))
-              const ratio = localX / rect.width
-              onInspectRange(bounds.minX + ratio * (bounds.maxX - bounds.minX), metric)
+              if (event.pointerType !== 'touch') {
+                pointerRef.current = { clientX: event.clientX, clientY: event.clientY }
+                showYAt(localY)
+              }
+              inspectRange(toInternalRange(plot.posToVal(localX, 'x')))
 
               const dataIndex = plot.posToIdx(localX)
               let closest: { shot: Shot; y: number; distance: number } | null = null
               for (let shotIndex = 0; shotIndex < visibleShots.length; shotIndex += 1) {
                 const shot = visibleShots[shotIndex]
-                const value = data[shotIndex + 1]?.[dataIndex]
+                const value = plot.data[shotIndex + 1]?.[dataIndex]
                 if (typeof value !== 'number' || !Number.isFinite(value)) continue
                 const y = plot.valToPos(value, 'y')
                 const distance = Math.abs(y - localY)
@@ -206,24 +266,29 @@ export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, ra
               lineLabel.style.left = `${Math.max(4, left)}px`
               lineLabel.style.top = `${top}px`
             })
-            plot.over.addEventListener('pointerleave', () => { lineLabel.style.display = 'none' })
+            plot.over.addEventListener('pointerleave', () => {
+              pointerRef.current = null
+              yGuide.hidden = true
+              lineLabel.style.display = 'none'
+            })
           },
         ],
-        setScale: [
-          (plot, scaleKey) => {
-            if (scaleKey !== 'x' || plot.status !== 1) return
-            const { min, max } = plot.scales.x
-            if (min === undefined || max === undefined) return
-            if (Math.abs(min - displayMinX) > 0.001 || Math.abs(max - displayMaxX) > 0.001) {
-              handleDisplayViewChange(min, max)
-            }
+        draw: [() => syncYGuide?.()],
+        setSelect: [
+          (plot) => {
+            const { left, width } = plot.select
+            if (width <= 0) return
+            const min = toInternalRange(plot.posToVal(left, 'x'))
+            const max = toInternalRange(plot.posToVal(left + width, 'x'))
+            plot.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false)
+            navigateSelection(min, max)
           },
         ],
       },
-      plugins: [wheelZoomPlugin(handleDisplayViewChange, zoomLocked)],
+      plugins: [wheelNavigationPlugin((input) => navigateWheel(input), toInternalRange(0.25))],
     }
 
-    const plot = new uPlot(options, data, host)
+    const plot = new uPlot(options, initialView.data, host)
     plotRef.current = plot
     const observer = new ResizeObserver(([entry]) => {
       plot.setSize({ width: Math.max(320, entry.contentRect.width), height: Math.max(140, entry.contentRect.height || 500) })
@@ -234,17 +299,18 @@ export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, ra
       observer.disconnect()
       plot.destroy()
       plotRef.current = null
-      inspectionLineRef.current = null
+      xLabelRef.current = null
     }
-  }, [bounds, data, metric, onInspectRange, onViewChange, rangeUnit, units, visibleShots, zoomLocked])
+  }, [autoY, minY, maxY, metric, rangeUnit, units, visibleShots, xUnit])
 
-  useEffect(() => {
-    const line = inspectionLineRef.current
-    if (!line) return
-    const width = Math.max(0.0001, bounds.maxX - bounds.minX)
-    const ratio = Math.min(1, Math.max(0, (inspectionRange - bounds.minX) / width))
-    line.style.left = `${ratio * 100}%`
-  }, [bounds.maxX, bounds.minX, inspectionRange])
+  useLayoutEffect(() => {
+    const plot = plotRef.current
+    if (!plot || plot.data === data) return
+    plot.batch(() => {
+      plot.setData(data)
+      plot.setScale('x', { min: displayMinX, max: displayMaxX })
+    })
+  }, [data, displayMinX, displayMaxX])
 
   if (visibleShots.length === 0) {
     return (
@@ -256,5 +322,13 @@ export function TrajectoryGraph({ shots, trajectories, metric, bounds, units, ra
     )
   }
 
-  return <div className="trajectory-plot" ref={hostRef} />
+  const width = Math.max(0.0001, maxX - minX)
+  const ratio = (xValue - minX) / width
+  return (
+    <div
+      className={`trajectory-plot${showCursorGuides ? '' : ' trajectory-plot--hide-cursor-guides'}`}
+      style={{ '--inspection-x': `${ratio * 100}%` } as CSSProperties}
+      ref={hostRef}
+    />
+  )
 }
