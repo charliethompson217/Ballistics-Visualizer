@@ -109,6 +109,9 @@ export function ShotCard({
   const bcSummary = shot.projectile.ballisticCoefficient === undefined
     ? 'BC required'
     : `${estimationMode === 'estimated' ? 'Estimated BC' : 'BC'} ${shot.projectile.ballisticCoefficient} ${shot.projectile.dragModel}`
+  const massSummary = !expanded && shot.projectile.weightGrains !== undefined
+    ? ` · ${shot.projectile.weightGrains}\u00a0gr`
+    : ''
   const commitName = () => {
     if (!editingName) return
     update((draft) => { draft.name = nameDraft })
@@ -188,7 +191,7 @@ export function ShotCard({
             </button>
           )}
           <button className={`shot-card__summary ${errors.name ? 'shot-card__summary--error' : ''}`} type="button" onClick={onExpand} aria-expanded={expanded}>
-            <small>{errors.name ? errors.name : `${velocitySummary} · ${bcSummary}`}</small>
+            <small>{errors.name ? errors.name : `${velocitySummary} · ${bcSummary}${massSummary}`}</small>
           </button>
         </span>
         <button className="shot-card__expand" type="button" onClick={onExpand} aria-expanded={expanded} title={expanded ? 'Collapse trajectory' : 'Expand trajectory'}>

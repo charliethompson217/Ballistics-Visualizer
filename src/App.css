@@ -224,14 +224,14 @@ h1, h2, p { margin: 0; }
 .shot-card__color:focus-within { outline: 2px solid #aaa; outline-offset: 1px; }
 .shot-card__heading { min-width: 0; display: grid; gap: 1px; }
 .shot-card__heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e3e3e3; font-size: 11px; font-weight: 600; }
-.shot-card__heading small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8d8d8d; font: 400 8px "DM Mono", monospace; }
+.shot-card__heading small { overflow-wrap: anywhere; color: #8d8d8d; font: 400 8px "DM Mono", monospace; }
 .shot-card__name, .shot-card__summary { min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; }
 .shot-card__name { height: 23px; display: flex; align-items: center; gap: 5px; }
 .shot-card__name strong { min-width: 0; flex: 1; }
 .shot-card__name svg { flex: 0 0 auto; color: #686868; opacity: 0; transition: opacity .12s, color .12s; }
 .shot-card__name:hover svg, .shot-card__name:focus-visible svg { opacity: 1; color: #bbb; }
 .shot-card__name--error strong, .shot-card__summary--error small { color: #fb8da0; }
-.shot-card__summary { height: 18px; display: block; }
+.shot-card__summary { min-height: 18px; display: block; }
 .shot-card__summary:hover small { color: #b8b8b8; }
 .shot-card__name-editor { height: 27px; display: grid; grid-template-columns: minmax(0, 1fr) 25px; border: 1px solid #606060; background: #090909; }
 .shot-card__name-editor input { min-width: 0; width: 100%; height: 25px; padding: 0 6px; border: 0; outline: 0; background: transparent; color: #f1f1f1; font-size: 10px; font-weight: 600; }
