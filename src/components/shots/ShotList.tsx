@@ -25,13 +25,53 @@ interface ShotListProps {
   onExport: () => void
 }
 
+type DragPoint = Pick<DragEvent, 'clientX' | 'clientY'>
+type DropTarget = { id: string; position: 'before' | 'after' }
+
+function getDropTarget(list: HTMLDivElement, { clientX, clientY }: DragPoint, draggedId: string): DropTarget | null {
+  let item = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-shot-id]')
+  if (!item || !list.contains(item)) {
+    // The gaps and the panel controls can also serve as drop positions.
+    const items = Array.from(list.querySelectorAll<HTMLElement>('[data-shot-id]:not([hidden])'))
+    item = items.find((row) => clientY < row.getBoundingClientRect().bottom) ?? items.at(-1)
+  }
+  const id = item?.dataset.shotId
+  if (!item || !id || id === draggedId) return null
+
+  const { top, height } = item.getBoundingClientRect()
+  return { id, position: clientY < top + height / 2 ? 'before' : 'after' }
+}
+
+function scrollNearDragEdge(panel: HTMLElement, clientY: number): boolean {
+  const bounds = panel.getBoundingClientRect()
+  const top = Math.max(0, bounds.top)
+  const bottom = Math.min(window.innerHeight, bounds.bottom)
+  if (clientY < top || clientY >= bottom) return false
+
+  const edgeSize = Math.min(72, (bottom - top) / 2)
+  const up = Math.max(0, 1 - (clientY - top) / edgeSize)
+  const down = Math.max(0, 1 - (bottom - clientY) / edgeSize)
+  const step = Math.round((down - up) * 24)
+  if (!step) return false
+
+  const scroller = panel.scrollHeight > panel.clientHeight ? panel : document.scrollingElement
+  if (!scroller) return false
+
+  const previousTop = scroller.scrollTop
+  scroller.scrollTop += step
+  return scroller.scrollTop !== previousTop
+}
+
 export function ShotList({ shots, errors, units, energyRequested, expandedId, inputMode, onExpand, onChange, onHideAll, onReorder, onInputModeChange, onAdd, onDuplicate, onDelete, fileStatus, onImport, onExport }: ShotListProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const dragPointRef = useRef<DragPoint | null>(null)
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [draggedId, setDraggedId] = useState<string | null>(null)
-  const [dropTarget, setDropTarget] = useState<{ id: string; position: 'before' | 'after' } | null>(null)
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const [reorderStatus, setReorderStatus] = useState('')
   const sourceName = shots.find((shot) => shot.id === expandedId)?.name ?? shots[0]?.name ?? 'the first trajectory'
   const searchTerm = search.trim().toLowerCase()
@@ -46,19 +86,60 @@ export function ShotList({ shots, errors, units, energyRequested, expandedId, in
     return () => window.clearTimeout(timeout)
   }, [searchTerm])
 
+  useEffect(() => {
+    const panel = panelRef.current
+    const list = listRef.current
+    if (!draggedId || !panel || !list) return
+
+    let frame: number
+    let previousPoint: DragPoint | null = null
+    const updateDrag = () => {
+      const point = dragPointRef.current
+      if (point && (scrollNearDragEdge(panel, point.clientY) || point !== previousPoint)) {
+        const target = getDropTarget(list, point, draggedId)
+        setDropTarget((current) => current?.id === target?.id && current?.position === target?.position ? current : target)
+      }
+      previousPoint = point
+      frame = window.requestAnimationFrame(updateDrag)
+    }
+
+    frame = window.requestAnimationFrame(updateDrag)
+    return () => window.cancelAnimationFrame(frame)
+  }, [draggedId])
+
   const updateSearch = (value: string) => {
     setSearch(value)
     if (!value.trim()) setDebouncedSearch('')
   }
 
   const stopDragging = () => {
+    dragPointRef.current = null
     setDraggedId(null)
     setDropTarget(null)
   }
 
-  const dropPosition = (event: DragEvent<HTMLDivElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect()
-    return event.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after'
+  const handleDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!draggedId) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    dragPointRef.current = { clientX: event.clientX, clientY: event.clientY }
+  }
+
+  const handleDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!draggedId) return
+    const next = event.relatedTarget ?? document.elementFromPoint(event.clientX, event.clientY)
+    if (next instanceof Node && event.currentTarget.contains(next)) return
+    dragPointRef.current = null
+    setDropTarget(null)
+  }
+
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
+    const list = listRef.current
+    if (!draggedId || !list) return
+    event.preventDefault()
+    const target = getDropTarget(list, event, draggedId)
+    if (target) onReorder(draggedId, target.id, target.position)
+    stopDragging()
   }
 
   const moveWithKeyboard = (index: number, direction: -1 | 1) => {
@@ -69,7 +150,14 @@ export function ShotList({ shots, errors, units, energyRequested, expandedId, in
   }
 
   return (
-    <aside className="shot-panel" id="trajectory-editor">
+    <aside
+      ref={panelRef}
+      className="shot-panel"
+      id="trajectory-editor"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div className="panel-heading">
         <h2>Trajectories</h2>
         <div className="panel-heading__actions">
@@ -123,29 +211,16 @@ export function ShotList({ shots, errors, units, energyRequested, expandedId, in
       </div>
       <p className="shot-list__hint">Drag the grip to reorder · Click a color to change it</p>
       <span className="visually-hidden" role="status">{reorderStatus}</span>
-      <div className="shot-list" onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null)
-      }}>
+      <div className="shot-list" ref={listRef}>
         <p className={noMatches ? 'shot-list__empty' : 'visually-hidden'} role="status">
           {noMatches ? 'No matching trajectories.' : matchingIds && `${matchingIds.size} of ${shots.length} trajectories shown.`}
         </p>
         {shots.map((shot, index) => (
           <div
             key={shot.id}
+            data-shot-id={shot.id}
             hidden={matchingIds !== null && !matchingIds.has(shot.id)}
             className={`shot-list__item ${draggedId === shot.id ? 'is-dragging' : ''} ${dropTarget?.id === shot.id ? `shot-list__item--drop-${dropTarget.position}` : ''}`}
-            onDragOver={(event) => {
-              if (!draggedId) return
-              event.preventDefault()
-              event.dataTransfer.dropEffect = 'move'
-              setDropTarget(draggedId === shot.id ? null : { id: shot.id, position: dropPosition(event) })
-            }}
-            onDrop={(event) => {
-              if (!draggedId) return
-              event.preventDefault()
-              onReorder(draggedId, shot.id, dropPosition(event))
-              stopDragging()
-            }}
           >
             <ShotCard
               shot={shot}
