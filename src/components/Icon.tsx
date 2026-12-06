@@ -17,6 +17,8 @@ type IconName =
   | 'download'
   | 'lock'
   | 'grip'
+  | 'search'
+  | 'close'
 
 interface IconProps extends SVGProps<SVGSVGElement> {
   name: IconName
@@ -41,6 +43,8 @@ export function Icon({ name, size = 18, ...props }: IconProps) {
     download: <><path d="M12 4v12M7 11l5 5 5-5" /><path d="M5 19h14" /></>,
     lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
     grip: <><path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" strokeWidth="3" /></>,
+    search: <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>,
+    close: <path d="m6 6 12 12M18 6 6 18" />,
   }
 
   return (

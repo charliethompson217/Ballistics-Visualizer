@@ -101,6 +101,10 @@ function App() {
     }))
   }
 
+  const hideAllShots = () => {
+    setShots((current) => current.map((shot) => shot.visible ? { ...shot, visible: false } : shot))
+  }
+
   const changeShotInputMode = (mode: ShotInputMode) => {
     if (mode === 'sharedConditions') {
       setShots((current) => {
@@ -338,6 +342,7 @@ function App() {
             inputMode={shotInputMode}
             onExpand={(id) => setExpandedId((current) => current === id ? null : id)}
             onChange={updateShot}
+            onHideAll={hideAllShots}
             onReorder={(sourceId, targetId, position) => setShots((current) => reorderShot(current, sourceId, targetId, position))}
             onInputModeChange={changeShotInputMode}
             onAdd={addShot}
